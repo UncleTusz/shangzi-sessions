@@ -160,6 +160,34 @@ def test():
             click("commit")
             wait()
             expect(p.locator("#count")).to_have_text("10")
+            from test_chatgpt import project_fixture
+
+            data = project_fixture()
+            c.dispatch(dict(method="chatgpt_upload", params=data))
+            p.reload()
+            p.locator('[data-a="source"][data-v="chatgpt"]').click()
+            expect(p.locator("#count")).to_have_text("4")
+            expect(p.locator(".row .branch")).to_have_count(2)
+            snap("cloud-compact")
+            p.locator("#q").fill("虚构技术项目")
+            expect(p.locator("#count")).to_have_text("4")
+            p.locator(".row .info").first.click()
+            expect(p.locator("#dialog")).to_contain_text("正文需通过")
+            click("name")
+            p.locator("#val").fill("改名预览")
+            click("submit")
+            wait()
+            drafts = c.dispatch(dict(method="chatgpt_drafts"))
+            assert len(drafts) == 1 and drafts[0]["title"] == "分支 · 改名预览"
+            click("cloudSubmit")
+            expect(p.locator("#instruction")).to_have_value(
+                "使用 $shangzi-sessions 查看会话库中待提交的 ChatGPT 改名草稿，逐项核对原名和建议，等我确认后再提交。"
+            )
+            click("close")
+            p.set_viewport_size({"width": 1200, "height": 810})
+            p.locator('[data-a="tab"][data-v="branches"]').click()
+            expect(p.locator("#count")).to_have_text("2")
+            snap("cloud-branches")
             assert not errors, errors
             print(
                 "PASS UI: desktop, compact, mixed review, search, preview, rename/undo, move, stats, settings, archive cancel/confirm."

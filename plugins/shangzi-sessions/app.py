@@ -15,6 +15,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import chatgpt as cloud
 from bridge import HIDE, Native
 from engine import Engine, enc, now, stamp
 
@@ -78,6 +79,8 @@ class Controller:
         self.identity = threading.RLock()
         self.checkpoint = now()
         self.queued = set()
+        self.incoming = {}
+        self.import_lock = threading.RLock()
 
     def verify(self):
         if self.e.n.demo:
@@ -225,6 +228,47 @@ class Controller:
             return self.transfers.pop(p["key"], {})
         if m == "snapshot":
             return e.snapshot(p)
+        if m == "chatgpt_sync":
+            with self.import_lock:
+                if not self.work.acquire(blocking=False):
+                    raise ValueError("已有整理或同步任务，请完成后重试")
+                try:
+                    return cloud.import_snapshot(e, **p)
+                finally:
+                    self.work.release()
+        if m == "chatgpt_upload":
+            # Metadata can exceed Windows command-line limits. Publish only the complete batch.
+            with self.import_lock:
+                self.incoming = {
+                    k: v for k, v in self.incoming.items() if now() - v["started"] < 600
+                }
+                key = p.get("batch")
+                if not key:
+                    if p.get("offset") != 0:
+                        raise ValueError("缺少首批数据")
+                    key = secrets.token_hex(12)
+                    self.incoming[key] = dict(started=now(), owner=e.n.key, items=[])
+                batch = self.incoming[key]
+                if p["offset"] != len(batch["items"]):
+                    raise ValueError("分批同步次序有误")
+                if any(set(t) - cloud.FIELDS for t in p["items"]):
+                    raise ValueError("禁止传入会话正文")
+                batch["items"].extend(p["items"])
+                if p.get("complete") is not True:
+                    return dict(batch=key, received=len(batch["items"]))
+                merged = dict(
+                    items=batch["items"],
+                    owner=batch["owner"],
+                    complete=True,
+                    total=p["total"],
+                    groups=p["groups"],
+                )
+                self.incoming.pop(key)
+                return self.dispatch(dict(method="chatgpt_sync", params=merged))
+        if m == "chatgpt_drafts":
+            return cloud.drafts(e)
+        if m == "chatgpt_clear_drafts":
+            return cloud.discard(e, p["ids"])
         if m == "find":
             result = e.snapshot(p)
             return dict(
@@ -233,6 +277,11 @@ class Controller:
                 rows=[
                     dict(
                         id=t["id"],
+                        source=t.get("source", "codex"),
+                        branch=t.get("branch", False),
+                        project=t.get("folder")
+                        if cloud.is_cloud(t["id"])
+                        else t.get("project"),
                         name=t["name"] or t["preview"],
                         section=t["section"],
                         original=t["original"],

@@ -1038,3 +1038,15 @@ mark {
  .modelBox .flex {gap:3px}
  .held {grid-template-columns:1fr;gap:2px}
 }
+#sources,#cloudHint {display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:15px}
+#sources button {font-size:13px;min-height:32px;padding:5px 10px;border:none;border-radius:7px}
+#sources .on{background:#e2f2eb;color:#086552;font-weight:600}
+#sources button small {color:inherit;font-size:11px}
+#cloudHint {margin-top:6px;justify-content:space-between;color:#596d65;font-size:12px}
+#cloudHint+.bar {margin-top:12px}
+.origin,.branch,.draft{font-style:normal;font-size:11px;display:inline-block;vertical-align:1px;margin-right:6px;font-weight:600;color:#69776f}
+.origin.cloud{color:#08745e}
+.branch,.draft{background:#eeecfa;color:#6454a6;padding:1px 5px;border-radius:4px}
+.draft {background:#fdf0df;color:#844907}
+#instruction {padding:10px 12px;border-radius:8px;border:1px solid var(--rule);resize:vertical}
+@media(max-width:640px){#sources button{font-size:12px;padding:4px 6px}#sources .link{font-size:11px} .row .info>small.subline{display:block} .subline{max-width:100%} .info .branch{margin-right:4px}}

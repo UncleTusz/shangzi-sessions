@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from subprocess import TimeoutExpired
 
+import chatgpt as cloud
 from naming import DEFAULT, NamingUnavailable, validate
 
 CATS = [
@@ -100,6 +101,7 @@ def state(t):
             "summary",
             "managed",
             "last",
+            *(["draft"] if cloud.is_cloud(t.get("id")) else []),
         )
     }
 
@@ -108,7 +110,7 @@ def safe_csv(x):
     return "'" + x if str(x).lstrip().startswith(("=", "+", "-", "@")) else x
 
 
-def title(g, cats, msg):
+def title(g, cats, msg, row=None):
     icons = {c[1]: c[0] for c in cats}
     k = g["kind"]
     if k not in icons:
@@ -117,8 +119,11 @@ def title(g, cats, msg):
     if p and not any(p in s for _, s in msg):
         p = ""
     task = clean(g["task"].replace("｜", ""), 60)
+    if row and (row.get("branch") or cloud.BRANCH.match(row.get("name") or "")):
+        task = clean(cloud.BRANCH.sub("", task), 60)
+    formatted = icons[k] + " " + k + "｜" + (p + "｜" if p else "") + task
     return {
-        "name": icons[k] + " " + k + "｜" + (p + "｜" if p else "") + task,
+        "name": cloud.branch_name(row, formatted) if row else formatted,
         "project": p,
         "kind": k,
         "summary": g.get("summary", "")[:160],
@@ -255,10 +260,14 @@ class Engine:
             if m["section"] != self.pin:
                 t["original"] = None
         t.update(m)
+        t["source"] = "codex"
+        t["branch"] = bool(t.get("branch") or cloud.BRANCH.match(t["name"] or ""))
         self.save(t)
         return t
 
     def sync(self, rebuild=False, only=None, progress=lambda s: None):
+        if cloud.is_cloud(only):
+            raise ValueError("ChatGPT 需要从 Codex 对话同步")
         self.n.check()
         with self.lock:
             self.sections()
@@ -283,6 +292,8 @@ class Engine:
         bad = 0
         with self.lock:
             for i in set(self.rows) - ids if not only else ({only} - ids):
+                if cloud.is_cloud(i):
+                    continue
                 self.db.execute("delete from body where id=?", (i,))
                 self.db.execute("delete from rows where id=?", (i,))
                 self.rows.pop(i, None)
@@ -350,13 +361,27 @@ class Engine:
                     }
             found = []
             for t in self.rows.values():
+                if f.get("source") and t.get("source", "codex") != f["source"]:
+                    continue
+                if f.get("drafts") and not t.get("draft"):
+                    continue
+                if f.get("branches") and not t.get("branch"):
+                    continue
                 d = stamp(t["updated"])[:10]
                 if (
                     q
                     and t["id"] not in hits
                     and (
                         scope == "body"
-                        or q.casefold() not in (t["name"] or t["preview"]).casefold()
+                        or q.casefold()
+                        not in (
+                            (t["name"] or t["preview"])
+                            + (
+                                " " + t["folder"]
+                                if cloud.is_cloud(t["id"]) and scope != "title"
+                                else ""
+                            )
+                        ).casefold()
                     )
                 ):
                     continue
@@ -396,7 +421,11 @@ class Engine:
             return dict(
                 rows=self.search(**filters),
                 total=len(self.rows),
-                groups=self.groups,
+                groups={**self.load("chatgpt_groups", {}), **self.groups},
+                localGroups=list(self.groups),
+                cloudSynced=self.load("chatgpt_synced", 0),
+                cloudCount=sum(cloud.is_cloud(i) for i in self.rows),
+                drafts=sum(bool(t.get("draft")) for t in self.rows.values()),
                 pin=self.pin,
                 options=self.opts,
                 paused=self.pause_info(),
@@ -404,7 +433,10 @@ class Engine:
                 synced=self.load("synced", 0),
                 error=self.last_error,
                 pending=sum(
-                    not t["managed"] and not t["archive"] and not t["locked"]
+                    not cloud.is_cloud(t["id"])
+                    and not t["managed"]
+                    and not t["archive"]
+                    and not t["locked"]
                     for t in self.rows.values()
                 ),
                 indexed=self.db.execute("select count(*) from body").fetchone()[0],
@@ -430,6 +462,8 @@ class Engine:
     def preview(self, i):
         with self.lock:
             t = self.rows[i].copy()
+        if cloud.is_cloud(i):
+            return dict(row=t, messages=[])
         self.n.get(i)
         return dict(row=t, messages=self.n.messages(i)[-12:])
 
@@ -530,6 +564,12 @@ class Engine:
         ids = list(dict.fromkeys(ids or []))
         if not ids:
             raise ValueError("请先选择会话")
+        has_cloud = any(map(cloud.is_cloud, ids))
+        if has_cloud:
+            if not all(map(cloud.is_cloud, ids)):
+                raise ValueError("请分开选择 ChatGPT 和本地 Codex 会话，避免混合提交")
+            if automatic or op not in ("ai", "name", "lock", "unlock", "tag", "untag"):
+                raise ValueError("该操作需要在 Codex 对话中处理 ChatGPT 会话")
         with self.lock:
             if op in ("ai", "adopt") and self.paused is not retry:
                 return {"paused": self.pause_info(True)}
@@ -562,14 +602,16 @@ class Engine:
                         raise ValueError("已锁定，请先解锁")
                     if t["busy"]:
                         raise ValueError("会话进行中，稍后重试")
-                    current = self.n.get(i)
+                    current = t if has_cloud else self.n.get(i)
                     if current["archive"]:
                         raise ValueError("已归档，跳过生成")
                     if current["name"] != t["name"]:
                         with self.lock:
                             self.merge(current)
                         raise ValueError("标题已变更，请重新核对")
-                    msg = self.n.messages(i)
+                    msg = (
+                        cloud.metadata_messages(t) if has_cloud else self.n.messages(i)
+                    )
                     if not any(r == "用户" and not confirmation(s) for r, s in msg):
                         raise ValueError("缺少具体任务，保留原名")
                     prior = saved.get(i)
@@ -578,31 +620,40 @@ class Engine:
                         and prior.get("last") == digest(msg)
                         and prior["base"]["name"] == t["name"]
                     ):
+                        # A paused batch from 1.2.0 may still have the unprefixed suggestion.
+                        target = cloud.branch_name(t, prior["target"])
                         data.append(
-                            {**prior, "base": e["base"], "updated": current["updated"]}
+                            {
+                                **prior,
+                                "base": e["base"],
+                                "updated": current["updated"],
+                                "target": target,
+                                "suggestion": {**prior["suggestion"], "name": target},
+                            }
                         )
                         continue
                     key = (i, digest([msg, cats, t["name"], choice]))
                     if op == "adopt" and key in self.suggestions:
                         g = self.suggestions[key]
+                        suggestion = title(g, cats, msg, t)
                     else:
                         try:
                             validate(choice, self.n.models())
                             g = self.n.classify(msg, cats, t["name"], choice)
-                            title(g, cats, msg)
+                            suggestion = title(g, cats, msg, t)
                         except Exception as exc:
                             return self._pause(op, ids, data, automatic, choice, exc)
                         if op == "adopt":
                             self.suggestions[key] = g
                     e["choice"] = choice
-                    e["suggestion"] = title(g, cats, msg)
+                    e["suggestion"] = suggestion
                     e.update(
-                        target=e["suggestion"]["name"],
+                        target=suggestion["name"],
                         last=digest(msg),
                         changed=g.get("changed", True),
                     )
                 if op == "name":
-                    e["target"] = clean(value)
+                    e["target"] = cloud.branch_name(t, clean(value))
                 if op == "pin":
                     e["target"] = self.pin
                 if op == "unpin":
@@ -674,7 +725,7 @@ class Engine:
 
     def checkrow(self, e):
         i = e["id"]
-        t = self.merge(self.n.get(i))
+        t = self.rows[i] if cloud.is_cloud(i) else self.merge(self.n.get(i))
         if state(t) != e["base"] or t["updated"] != e["updated"]:
             raise ValueError("预览后已变更，请重新预览")
         return t
@@ -685,6 +736,27 @@ class Engine:
         before = state(t)
         v = e["target"]
         a = t.copy()
+        if cloud.is_cloud(i):
+            if op in ("name", "ai"):
+                if op == "ai" and t["locked"]:
+                    raise ValueError("标题已锁定")
+                manual = op == "name" or (edit is not None and edit != v)
+                cloud.stage(self, a, clean(edit if edit is not None else v), manual)
+            elif op in ("lock", "unlock"):
+                a["locked"] = op == "lock"
+                if a["locked"]:
+                    a["draft"] = None
+                self.save(a)
+            elif op in ("tag", "untag"):
+                a["tags"] = dict(a["tags"])
+                if op == "tag":
+                    a["tags"][v["name"]] = v["color"]
+                else:
+                    a["tags"].pop(v, None)
+                self.save(a)
+            else:
+                raise ValueError("不支持此 ChatGPT 操作")
+            return a
         if op in ("adopt", "ai", "auto"):
             if t["locked"]:
                 raise ValueError("标题已锁定")
@@ -694,11 +766,12 @@ class Engine:
                 if t["busy"] or digest(self.n.messages(i)) != e["last"]:
                     raise ValueError("对话内容已变化，请重试")
                 a.update(e["suggestion"])
+                a["name"] = v
                 a.update(managed=True, last=e["last"])
                 if edit != None and edit != v:
-                    a.update(name=clean(edit), locked=True)
+                    a.update(name=cloud.branch_name(t, clean(edit)), locked=True)
                 if op == "auto" and not e["changed"] and t["name"]:
-                    a["name"] = t["name"]
+                    a["name"] = cloud.branch_name(t, t["name"])
         elif op == "name":
             a.update(name=clean(v), locked=True, managed=True)
         elif op in ("lock", "unlock"):
@@ -841,6 +914,8 @@ class Engine:
         return {"file": "会话清单.csv", "text": "\ufeff" + out.getvalue()}
 
     def auto(self, i, retry=None):
+        if cloud.is_cloud(i):
+            return
         with self.lock:
             t = self.rows.get(i)
             if (

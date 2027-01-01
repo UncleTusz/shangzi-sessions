@@ -115,7 +115,7 @@ class RPC:
         threading.Thread(target=read, args=(self.p, self.q), daemon=True).start()
         self.call(
             "initialize",
-            clientInfo=dict(name="shangzi_sessions", title="会话管理", version="1.1.0"),
+            clientInfo=dict(name="shangzi_sessions", title="会话管理", version="1.2.1"),
             capabilities=dict(experimentalApi=True),
         )
         self.send(dict(method="initialized"))
@@ -181,6 +181,7 @@ def meta(t, archive=False):
         section=(t.get("section") or {}).get("id"),
         archive=archive,
         parent=t.get("parentThreadId"),
+        branch=bool(t.get("forkedFromId")),
         busy=t.get("status", {}).get("type") == "active",
     )
 
