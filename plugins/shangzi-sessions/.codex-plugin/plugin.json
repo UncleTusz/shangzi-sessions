@@ -1,6 +1,6 @@
 {
   "name": "shangzi-sessions",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "搜索和整理 Windows 上的 Codex 本地会话，支持智能命名和批量预览。",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",

@@ -128,15 +128,17 @@ class Controller:
         return {"job": k}
 
     def tick(self):
-        if not self.e.opts["active"] or self.work.locked():
+        if not self.e.opts["active"] or self.work.locked() or self.e.paused:
             return
 
         def run(progress):
             old = self.checkpoint
+            if self.e.paused:
+                return
             self.e.sync(progress=progress)
             for i in list(self.e.rows):
-                if self.closing:
-                    break
+                if self.closing or self.e.paused:
+                    return
                 t = self.e.rows.get(i)
                 if not t or (
                     t["last"]
@@ -147,6 +149,8 @@ class Controller:
                 try:
                     self.e.auto(i)
                 except Exception as ex:
+                    if self.e.paused:
+                        return
                     self.e.last_error = str(ex)[:180]
             self.checkpoint = now()
             self.e.setting("lasttick", self.checkpoint)
@@ -181,10 +185,11 @@ class Controller:
                     ):
                         t["managed"] = True
                         self.e.save(t)
-                if p["event"] == "Stop":
+                if p["event"] == "Stop" and not self.e.paused:
                     self.e.auto(i)
             except Exception as ex:
-                self.e.last_error = str(ex)[:180]
+                if not self.e.paused:
+                    self.e.last_error = str(ex)[:180]
             finally:
                 if p["event"] == "Stop":
                     self.queued.discard(i)
@@ -254,6 +259,14 @@ class Controller:
                 return result
         if m == "configure":
             return e.configure(p)
+        if m == "models":
+            return e.n.models()
+        if m == "pause":
+            return e.pause_info(True)
+        if m in ("resume", "discard"):
+            return self.start_job(
+                lambda progress: e.resume(p["token"], progress, discard=m == "discard")
+            )
         if m == "group":
             return e.group(**p)
         if m == "csv":
@@ -280,6 +293,8 @@ class Controller:
                 lambda progress: e.sync(bool(p.get("rebuild")), progress=progress)
             )
         if m == "propose":
+            if set(p) - {"op", "ids", "value"}:
+                raise ValueError("无效的预览参数")
             result = self.start_job(lambda progress: e.propose(progress=progress, **p))
             self.jobs[result["job"]]["cancellable"] = True
             return result

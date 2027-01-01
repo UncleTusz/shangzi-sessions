@@ -13,6 +13,8 @@ description: 搜索、整理本机 Codex 侧边栏会话，查看会话库，管
 
 ## 对话操作
 
+智能整理默认用 gpt-6-luna、Low、Standard。用 models 查看可用选项。若返回 paused，请报告暂停原因和进度，可用 pause 读取当前任务。用户明确要求继续后，调用 resume 并传入本次暂停的 token，按返回的预览再次核对。不要自动重试、切换模型或把继续生成当作批量写入许可。用户要自选模型时，指引打开“设置 → 智能整理模型”并保存。
+
 将 UTF-8 JSON 从标准输入传给 `py -3 -B -X utf8 $app call`。PowerShell 先设置 `$OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)`。调用示例：
 
 ```powershell

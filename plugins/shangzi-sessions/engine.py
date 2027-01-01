@@ -10,6 +10,9 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
+from subprocess import TimeoutExpired
+
+from naming import DEFAULT, NamingUnavailable, validate
 
 CATS = [
     s.split(" ", 2)
@@ -145,6 +148,11 @@ class Engine:
         self.opts = self.load(
             "options", dict(cats=CATS, minutes=30, active=True, index=True)
         )
+        if "naming" not in self.opts:
+            self.opts["naming"] = DEFAULT.copy()
+            self.setting("options", self.opts)
+            self.setting("lasttick", now())
+        self.paused = self.load("naming_pause", None)
         # Account access is verified by Native. Pausing automatic work must not disable a manual request.
         self.n.authorized = True
         self.rows = {
@@ -181,6 +189,8 @@ class Engine:
             minutes = int(options["minutes"])
             if not 1 <= minutes <= 1440:
                 raise ValueError("检查间隔限 1 至 1440 分钟")
+            if "naming" in options and options["naming"] != self.opts["naming"]:
+                self.opts["naming"] = validate(options["naming"], self.n.models())
             self.opts.update(cats=cats, minutes=minutes, active=bool(options["active"]))
             self.setting("options", self.opts)
             return self.opts
@@ -389,6 +399,7 @@ class Engine:
                 groups=self.groups,
                 pin=self.pin,
                 options=self.opts,
+                paused=self.pause_info(),
                 demo=self.n.demo,
                 synced=self.load("synced", 0),
                 error=self.last_error,
@@ -432,7 +443,86 @@ class Engine:
             self.plans[key] = plan
             return json.loads(enc(plan))
 
-    def propose(self, op, ids=None, value=None, progress=lambda s: None):
+    def pause_info(self, details=False):
+        with self.lock:
+            p = self.paused
+            if not p:
+                return None
+            info = dict(
+                token=p["token"],
+                reason=p["reason"],
+                op=p["op"],
+                auto=p["auto"],
+                choice=p["choice"],
+                total=len(p["ids"]),
+                done=len(p["entries"]),
+                ready=sum("suggestion" in e for e in p["entries"]),
+            )
+            if details:
+                info["entries"] = [
+                    dict(name=e["name"], target=e.get("target"), error=e.get("error"))
+                    for e in p["entries"]
+                ]
+            return info
+
+    def _pause(self, op, ids, data, auto, choice, exc):
+        reason = "模型请求失败，请检查账号、网络或模型可用性"
+        if isinstance(exc, NamingUnavailable):
+            reason = str(exc)
+        elif isinstance(exc, TimeoutExpired):
+            reason = "模型请求超时"
+        with self.lock:
+            self.paused = dict(
+                token=secrets.token_urlsafe(12),
+                op=op,
+                ids=ids,
+                entries=data,
+                reason=reason,
+                auto=auto,
+                choice=choice,
+            )
+            self.setting("naming_pause", self.paused)
+            return {"paused": self.pause_info(True)}
+
+    def _clear_pause(self):
+        self.setting("naming_pause", None)
+        self.paused = None
+
+    def resume(self, token, progress=lambda s: None, discard=False):
+        with self.lock:
+            saved = self.paused
+            if not saved or saved["token"] != token:
+                raise ValueError("暂停任务已变化，请刷新面板")
+            if discard:
+                self._clear_pause()
+                return {"discarded": True}
+        # Keep the checkpoint until the resumed run finishes or saves a newer one.
+        if saved["auto"]:
+            if not self.opts["active"]:
+                raise ValueError("请先在设置中启用自动命名，或结束本次任务")
+            self.auto(saved["ids"][0], retry=saved)
+            if self.paused is not saved:
+                return {"paused": self.pause_info(True)}
+            result = {"resumed": True}
+        else:
+            result = self.propose(
+                saved["op"], saved["ids"], progress=progress, retry=saved
+            )
+        with self.lock:
+            if self.paused is saved:
+                self._clear_pause()
+        return result
+
+    def propose(
+        self,
+        op,
+        ids=None,
+        value=None,
+        progress=lambda s: None,
+        *,
+        automatic=False,
+        retry=None,
+    ):
         if op not in LABELS:
             raise ValueError("未知操作")
         if op == "clear":
@@ -441,14 +531,21 @@ class Engine:
         if not ids:
             raise ValueError("请先选择会话")
         with self.lock:
+            if op in ("ai", "adopt") and self.paused is not retry:
+                return {"paused": self.pause_info(True)}
+            choice = self.opts["naming"].copy()
+            cats = self.opts["cats"]
             self.sections()
             if op in ("pin", "unpin") and not self.pin:
                 raise ValueError("未找到原生置顶分区")
         data = []
-        model_failures = 0
+        saved = {e["id"]: e for e in retry["entries"]} if retry else {}
         for idx, i in enumerate(ids, 1):
             progress(f"{LABELS[op]} {idx} / {len(ids)}")
             with self.lock:
+                if i not in self.rows:
+                    data.append(dict(id=i, name="不可见会话", error="会话已移除"))
+                    continue
                 t = self.rows[i].copy()
             e = dict(
                 id=i,
@@ -465,28 +562,40 @@ class Engine:
                         raise ValueError("已锁定，请先解锁")
                     if t["busy"]:
                         raise ValueError("会话进行中，稍后重试")
-                    if self.n.get(i)["archive"]:
+                    current = self.n.get(i)
+                    if current["archive"]:
                         raise ValueError("已归档，跳过生成")
+                    if current["name"] != t["name"]:
+                        with self.lock:
+                            self.merge(current)
+                        raise ValueError("标题已变更，请重新核对")
                     msg = self.n.messages(i)
                     if not any(r == "用户" and not confirmation(s) for r, s in msg):
                         raise ValueError("缺少具体任务，保留原名")
-                    key = (i, digest([msg, self.opts["cats"], t["name"]]))
+                    prior = saved.get(i)
+                    if (
+                        prior
+                        and prior.get("last") == digest(msg)
+                        and prior["base"]["name"] == t["name"]
+                    ):
+                        data.append(
+                            {**prior, "base": e["base"], "updated": current["updated"]}
+                        )
+                        continue
+                    key = (i, digest([msg, cats, t["name"], choice]))
                     if op == "adopt" and key in self.suggestions:
                         g = self.suggestions[key]
                     else:
-                        if model_failures >= 3:
-                            raise ValueError(
-                                "连续生成失败，暂停调用。请检查账号与额度。"
-                            )
                         try:
-                            g = self.n.classify(msg, self.opts["cats"], t["name"])
-                        except Exception:
-                            model_failures += 1
-                            raise
-                        model_failures = 0
+                            validate(choice, self.n.models())
+                            g = self.n.classify(msg, cats, t["name"], choice)
+                            title(g, cats, msg)
+                        except Exception as exc:
+                            return self._pause(op, ids, data, automatic, choice, exc)
                         if op == "adopt":
                             self.suggestions[key] = g
-                    e["suggestion"] = title(g, self.opts["cats"], msg)
+                    e["choice"] = choice
+                    e["suggestion"] = title(g, cats, msg)
                     e.update(
                         target=e["suggestion"]["name"],
                         last=digest(msg),
@@ -731,11 +840,12 @@ class Engine:
                 )
         return {"file": "会话清单.csv", "text": "\ufeff" + out.getvalue()}
 
-    def auto(self, i):
+    def auto(self, i, retry=None):
         with self.lock:
             t = self.rows.get(i)
             if (
-                not self.opts["active"]
+                self.paused is not retry
+                or not self.opts["active"]
                 or not t
                 or not t["managed"]
                 or t["locked"]
@@ -751,7 +861,11 @@ class Engine:
                 t["last"] = digest(msgs)
                 self.save(t)
                 return
-        p = self.propose("ai", [i])
+        p = self.propose("ai", [i], automatic=True, retry=retry)
+        if "paused" in p:
+            if retry:
+                return
+            raise ValueError(p["paused"]["reason"])
         e = p["entries"][0]
         with self.lock:
             self.plans.pop(p["ticket"], None)

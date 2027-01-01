@@ -114,7 +114,23 @@ class Sample:
     def write(self, i, a, v):
         self.rows[i][a] = v
 
-    def classify(self, msg, cats, old):
+    def models(self):
+        return [
+            dict(
+                model="gpt-6-luna",
+                label="GPT-6 Luna",
+                efforts=["low", "medium", "high", "xhigh", "max"],
+                speeds=["standard", "fast"],
+            ),
+            dict(
+                model="gpt-6.2-sol",
+                label="GPT-6.2 Sol",
+                efforts=["low", "medium", "high"],
+                speeds=["standard"],
+            ),
+        ]
+
+    def classify(self, msg, cats, old, choice):
         return next(d.copy() for i, d in self.details.items() if self.msg[i] == msg)
 
     def seed(self, e):

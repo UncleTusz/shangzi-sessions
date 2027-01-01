@@ -42,9 +42,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(e.search(q="颜色", scope="body")), 1)
         self.assertEqual(e.search(q="屋顶颜色", scope="title"), [])
         self.assertEqual(
-            len(
-                e.search(q="体育场", kind="生图", locked=False, project="青岚体育场")
-            ),
+            len(e.search(q="体育场", kind="生图", locked=False, project="青岚体育场")),
             1,
         )
         self.assertEqual(e.search(start="2099-01-01"), [])

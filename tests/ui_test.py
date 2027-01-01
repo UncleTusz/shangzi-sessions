@@ -47,8 +47,25 @@ def test():
             expect(p.locator(".archived")).to_have_count(1)
             p.locator("#q").fill("")
             expect(p.locator("#count")).to_have_text("11")
+            # Drop the second call, verify the first suggestion is retained and the rest is suspended.
+            original = c.e.n.classify
+            calls = []
+
+            def fail_once(msg, cats, old, choice):
+                calls.append(old)
+                if len(calls) == 2:
+                    raise RuntimeError("simulated failure")
+                return original(msg, cats, old, choice)
+
+            c.e.n.classify = fail_once
             click("adopt")
+            expect(p.locator(".held")).to_have_count(1)
+            assert len(calls) == 2
+            click("close")
+            click("paused")
+            click("resume")
             expect(p.locator("[data-edit]")).to_have_count(3)
+            assert len(calls) == 4 and calls[1] == calls[2]
             p.locator("[data-edit]").first.fill("📁 文件｜项目资料分期归档")
             p.locator("[data-keep]").last.uncheck()
             snap("review")
@@ -60,7 +77,9 @@ def test():
             p.wait_for_timeout(300)
             peer = b.new_page(viewport={"width": 1100, "height": 710})
             peer.goto(urls.pop())
-            expect(peer.locator("[data-edit]").first).to_have_value("📁 文件｜项目资料分期归档")
+            expect(peer.locator("[data-edit]").first).to_have_value(
+                "📁 文件｜项目资料分期归档"
+            )
             expect(peer.locator("[data-keep]").last).not_to_be_checked()
             peer.locator("[data-a=commit]").click()
             expect(peer.locator("dialog")).not_to_be_visible()
@@ -85,7 +104,9 @@ def test():
             p.keyboard.press("F2")
             p.locator("#inlineName").fill("🎨 生图｜青岚体育场｜屋顶定稿")
             p.locator("#inlineName").press("Enter")
-            expect(p.locator(".info b").first).to_have_text("生图｜青岚体育场｜屋顶定稿")
+            expect(p.locator(".info b").first).to_have_text(
+                "生图｜青岚体育场｜屋顶定稿"
+            )
             expect(p.locator(".emoji").first).to_have_text("🎨")
             p.locator("#q").fill("")
             expect(p.locator("#count")).to_have_text("11")
@@ -104,6 +125,23 @@ def test():
             click("close")
             click("settings")
             expect(p.locator(".cat")).to_have_count(12)
+            expect(p.locator("#model")).to_have_value("gpt-6-luna")
+            expect(p.locator("#effort")).to_have_value("low")
+            expect(p.locator("#speed")).to_have_value("standard")
+            snap("model-settings")
+            p.select_option("#speed", "fast")
+            expect(p.locator("#costNote")).to_contain_text("额外消耗")
+            p.select_option("#model", "gpt-6.2-sol")
+            expect(p.locator("#speed option")).to_have_count(1)
+            p.select_option("#effort", "medium")
+            click("save")
+            wait()
+            click("settings")
+            expect(p.locator("#model")).to_have_value("gpt-6.2-sol")
+            expect(p.locator("#effort")).to_have_value("medium")
+            click("defaults")
+            expect(p.locator("#model")).to_have_value("gpt-6-luna")
+            expect(p.locator("#speed")).to_have_value("standard")
             click("save")
             wait()
             p.set_viewport_size({"width": 390, "height": 805})

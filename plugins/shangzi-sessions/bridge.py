@@ -11,6 +11,8 @@ import threading
 from contextlib import suppress
 from pathlib import Path
 
+from naming import NamingUnavailable, catalog, check_worker, cli_options
+
 HIDE = getattr(sp, "CREATE_NO_WINDOW", 0)
 
 
@@ -113,7 +115,7 @@ class RPC:
         threading.Thread(target=read, args=(self.p, self.q), daemon=True).start()
         self.call(
             "initialize",
-            clientInfo=dict(name="shangzi_sessions", title="会话管理", version="1.0.0"),
+            clientInfo=dict(name="shangzi_sessions", title="会话管理", version="1.1.0"),
             capabilities=dict(experimentalApi=True),
         )
         self.send(dict(method="initialized"))
@@ -274,17 +276,21 @@ class Native:
             )
         raise ValueError("无法执行的操作")
 
-    def classify(self, messages, cats, old):
+    def models(self):
+        self.check()
+        return catalog(self.rpc.pages("model/list", includeHidden=False))
+
+    def classify(self, messages, cats, old, choice):
         self.check()
         if not self.authorized:
             raise RuntimeError("请先在设置中核对当前账号")
-        return classify(messages, cats, old)
+        return classify(messages, cats, old, choice)
 
     def close(self):
         self.rpc.close()
 
 
-def classify(messages, cats, old):
+def classify(messages, cats, old, choice):
     rounds = []
     for role, body in messages:
         if role == "用户":
@@ -323,7 +329,7 @@ summary 为不超过60字的一句话摘要。changed 仅在工作类型、实�
         cmd = [
             executable(),
             "exec",
-            "--ignore-user-config",
+            *cli_options(choice),
             "--ephemeral",
             "--skip-git-repo-check",
             "--no-read-memories",
@@ -337,8 +343,7 @@ summary 为不超过60字的一句话摘要。changed 仅在工作类型、实�
             "read-only",
             "-c",
             'forced_login_method="chatgpt"',
-            "-c",
-            'model_reasoning_effort="low"',
+            "--no-subagents",
             "--output-schema",
             str(schema),
             "-o",
@@ -356,9 +361,10 @@ summary 为不超过60字的一句话摘要。changed 仅在工作类型、实�
             timeout=120,
             creationflags=HIDE,
         )
+        reason = r.stderr.decode("utf-8", "replace").replace("\r\n", "\n")
         if r.returncode or not out.exists():
-            reason = r.stderr.decode("utf-8", "replace")
             if "usage_limit" in reason or "usage limit" in reason.lower():
-                raise RuntimeError("当前账号额度不足，请稍后重试")
-            raise RuntimeError("生成失败，检查登录、模型可用性及额度后重试")
+                raise NamingUnavailable("当前账号额度不足")
+            raise NamingUnavailable("生成失败，请检查登录、模型可用性和网络")
+        check_worker(reason, choice)
         return json.loads(out.read_text("utf-8-sig"))

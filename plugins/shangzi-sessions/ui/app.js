@@ -190,6 +190,8 @@ async function refresh() {
   $('#status').textContent = (s.demo ? '演示数据 · ' : '') + (s.synced ? '已同步 ' + date(s.synced) : '正在建立索引');
   let nt = $('#notice');
   nt.innerHTML = s.error ? esc(s.error) + btn('sync', '重试', '', 'link') : !s.options.index ? '全文索引已清除。' + btn('rebuild', '重建索引', '', 'link') : s.pending ? `<span>${s.pending} 条未归档会话待整理。生成建议会使用 Codex 额度。</span><i></i>${btn('adopt','生成并预览 →','','link')}` : !s.options.active && !s.demo ? '自动命名暂未启用。' + btn('settings', '查看设置', '', 'link') : '';
+  nt.classList.toggle('paused',!!s.paused);
+  if(s.paused)nt.innerHTML=`<span><b>命名已暂停 · ${s.paused.done} / ${s.paused.total}</b>　${esc(s.paused.reason)}</span><i></i>${btn('paused','查看与继续','','link')}`;
   nt.hidden = !nt.innerHTML;
   menu();
   filters();
@@ -255,7 +257,17 @@ function editDlg(a, v) {
   $('#val').focus()
 }
 
+function showPause(p){
+  if(!p)throw Error('暂停状态已变化，请刷新后重试')
+  plan=null;
+  const text=`<p class="err">${esc(p.choice.model)} · ${esc(p.reason)}</p>
+    <p>已处理 ${p.done} / ${p.total} 条，保留 ${p.ready} 条建议。未切换模型，自动命名与定时检查已暂停。</p>
+    <div class="callout">继续时使用 ${esc(namingText(state.options.naming))}。${p.auto?'将重试本次自动命名。':'未变化的已完成建议会保留，全部生成后再确认改名。'}</div>
+    ${p.entries.map(e=>`<div class="held"><span>${esc(e.name)}</span><b>${esc(e.error||e.target)}</b></div>`).join('')}`;
+  modal('智能整理已暂停',text,btn('discardAsk','放弃本次',p.token,'link')+btn('settings','调整模型')+btn('resume','继续整理',p.token,'primary'),true)
+}
 function showPlan(p, init = true) {
+  if(p.paused)return showPause(p.paused)
   plan = p;
   let op = p.op;
   if (init) {
@@ -290,7 +302,7 @@ async function prepare(op, value, immediate = false, ids = active) {
     ids
   })
   showPlan(p);
-  if (immediate && p.entries.length === 1 && !p.entries[0].error) await commit()
+  if (!p.paused && immediate && p.entries.length === 1 && !p.entries[0].error) await commit()
 }
 async function saveFile(result, handle) {
   if (handle) {
@@ -348,14 +360,54 @@ function catrow([ic, k, r]) {
   return `<div class="cat"><input aria-label="图标" value="${esc(ic)}"><input aria-label="分类" value="${esc(k)}"><input aria-label="识别规则" value="${esc(r)}">${btn('removeCat','删除分类','','icon','trash')}</div>`
 }
 
-function settings() {
+const speedName=s=>s==='fast'?'Fast · 加速':'Standard · 标准';
+const effortName=x=>({low:'Low · 低',medium:'Medium · 中',high:'High · 高',xhigh:'XHigh · 更高',max:'Max · 最高',ultra:'Ultra',persistent:'Persistent'})[x]||x;
+const namingText=n=>[n.model,n.effort,n.speed==='fast'?'Fast':'Standard'].join(' / ');
+function modelFields(list,saved){
+  const model=$('#model'),effort=$('#effort'),speed=$('#speed');
+  const items=list.map(x=>[x.model,x.model]);
+  if(!list.some(x=>x.model===saved.model))items.unshift([saved.model,saved.model+' · 不可用']);
+  model.innerHTML=opts(items,saved.model)
+  function update(){
+    const m=list.find(x=>x.model===model.value);
+    const cur=m?.model===saved.model||!m?saved:{effort:'low',speed:'standard'};
+    const choices=(values,key,format)=>{
+      const pairs=(values||[]).map(v=>[v,format(v)])
+      if(cur===saved&&!values?.includes(cur[key]))pairs.unshift([cur[key],format(cur[key])+' · 不可用'])
+      return opts(pairs,cur[key])
+    }
+    effort.innerHTML=choices(m?.efforts,'effort',effortName)
+    speed.innerHTML=choices(m?.speeds,'speed',speedName)
+    effort.disabled=speed.disabled=!m;
+    warn()
+  }
+  function warn(){
+    const m=list.find(x=>x.model===model.value)
+    const missing=!m?.efforts.includes(effort.value)||!m?.speeds.includes(speed.value)
+    const warning=$('#costNote');
+    warning.classList.toggle('expensive',missing||speed.value==='fast'||model.value!=='gpt-6-luna'||effort.value!=='low')
+    warning.textContent=missing?'当前配置不可用，请检查账号或修改选项。不会自动改用其他模型。':
+      speed.value==='fast'?'Fast 会额外消耗额度。若以节省用量为主，请使用 Standard。':
+      warning.classList.contains('expensive')?'更高推理强度或其他模型可能增加额度消耗。':'低成本配置 · 标准速度，不请求加速。'
+  }
+  model.onchange=update;speed.onchange=effort.onchange=warn;
+  update()
+}
+async function settings() {
   let o = state.options;
-  modal('设置', `<label class="flex"><input type="checkbox" id="auto" ${o.active?'checked':''}><b>启用自动命名与定时检查</b></label>
+  let list=[]
+  try{list=await api('models')}catch{}
+  modal('设置', `<div class="modelBox"><div class="flex"><b>智能整理模型</b><i></i>${btn('defaults','恢复低成本配置','','link')}</div>
+  <div class="models"><label>模型<select id="model"></select></label><label>推理强度<select id="effort"></select></label><label>速度<select id="speed"></select></label></div>
+  <div id="costNote" aria-live="polite"></div>
+  <small>仅用于自动命名、定时检查和手动整理。模型不可用时暂停，等待你继续。</small></div>
+  <label class="flex"><input type="checkbox" id="auto" ${o.active?'checked':''}><b>启用自动命名与定时检查</b></label>
  <p class="muted">使用当前 Codex 登录账号，仅发送必要片段，会消耗账号额度。已有会话需先预览，锁定的标题保持不变。</p>
  <label>检查间隔　<input type="number" value="${o.minutes}" min="1" max="1440" id="minutes"> 分钟</label>
  <h3>本地全文索引</h3><div class="wrap"><small>已索引 ${state.indexed} / ${state.total} 条</small><i></i>${btn('rebuild','重建索引')+btn('clear','清除索引')}</div>
  <h3>工作类型与图标</h3><p class="muted">从左至右填写图标、工作类型、识别规则。</p><div id="cats">${o.cats.map(catrow).join('')}</div>${btn('addCat','添加分类','','link','plus')}`,
     btn('close', '取消') + btn('save', '保存设置', '', 'primary'), true)
+  modelFields(list,o.naming)
 }
 
 function stats() {
@@ -500,8 +552,30 @@ async function act(a, v, el) {
       stats();
       break
     case 'settings':
-      settings();
+      await settings();
       break
+    case 'defaults':
+      if(!Array.from($('#model').options).some(x=>x.value==='gpt-6-luna')){
+        $('#costNote').textContent='当前账号未提供 GPT-6 Luna，无法恢复。'
+        break
+      }
+      $('#model').value='gpt-6-luna';$('#model').onchange()
+      $('#effort').value='low';$('#speed').value='standard';$('#speed').onchange()
+      break
+    case 'paused':
+      showPause(await api('pause'))
+      break
+    case 'discardAsk':
+      modal('放弃本次整理？','这次未提交的建议将被清除。原标题保持不变，后续自动检查将按设置运行。',btn('close','取消')+btn('discard','确认放弃',v,'warn'))
+      break
+    case 'discard':
+    case 'resume':{
+      const r=await job(a,{token:v})
+      await refresh()
+      if(r.resumed||r.discarded){D.close();notify(r.resumed?'已恢复自动命名':'已放弃本次整理')}
+      else showPlan(r)
+      break
+    }
     case 'logs':
       await logs();
       break
@@ -515,6 +589,7 @@ async function act(a, v, el) {
     case 'save':
       await api('configure', {
         active: $('#auto').checked,
+        naming:{model:$('#model').value, effort:$('#effort').value, speed:$('#speed').value},
         minutes: +$('#minutes').value,
         cats: $$('.cat').map(row => Array.from(row.querySelectorAll('input')).map(x => x.value))
       });
@@ -523,6 +598,7 @@ async function act(a, v, el) {
       notify('设置已保存');
       break
     case 'organize':
+      if(state.paused){showPause(await api('pause'));break}
       modal('智能整理', `<p>使用当前 Codex 账号生成建议标题。调用会消耗额度，确认前不会改名。</p><div class="wrap">${btn('adopt','整理待处理会话 · '+state.pending)}${btn('filtered','刷新当前结果 · '+rows.length)}${btn('refreshAll','刷新全部 · '+all.length)}</div>`, btn('settings', '命名设置', '', 'link'));
       break
     case 'adopt':
