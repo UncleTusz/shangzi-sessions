@@ -1,0 +1,18 @@
+{
+  "name": "shangzi-sessions",
+  "version": "1.0.0",
+  "description": "搜索和整理 Windows 上的 Codex 本地会话，支持智能命名和批量预览。",
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "会话库",
+    "shortDescription": "全文检索、智能改名与侧边栏整理",
+    "developerName": "Shangzi",
+    "category": "Productivity",
+    "composerIcon": "./ui/mark.svg",
+    "defaultPrompt": [
+      "使用 $shangzi-sessions 打开会话管理面板。",
+      "使用 $shangzi-sessions 查看待整理会话。"
+    ]
+  }
+}

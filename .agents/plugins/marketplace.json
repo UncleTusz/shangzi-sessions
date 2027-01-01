@@ -1,0 +1,20 @@
+{
+  "name": "shangzi-local",
+  "interface": {
+    "displayName": "Shangzi 本地工具"
+  },
+  "plugins": [
+    {
+      "name": "shangzi-sessions",
+      "source": {
+        "source": "local",
+        "path": "./plugins/shangzi-sessions"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

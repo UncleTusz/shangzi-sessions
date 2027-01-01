@@ -1,0 +1,31 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "^(startup|resume)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"${PLUGIN_ROOT}/app.py\" hook",
+            "commandWindows": "py -3 -B -X utf8 \"${PLUGIN_ROOT}/app.py\" hook",
+            "async": true,
+            "timeout": 35
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"${PLUGIN_ROOT}/app.py\" hook",
+            "commandWindows": "py -3 -B -X utf8 \"${PLUGIN_ROOT}/app.py\" hook",
+            "async": true,
+            "timeout": 35
+          }
+        ]
+      }
+    ]
+  }
+}
