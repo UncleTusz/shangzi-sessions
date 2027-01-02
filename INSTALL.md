@@ -1,6 +1,6 @@
 # 在 Windows 上安装会话库
 
-安装 1.2.1 时请在本包根目录运行 `py -3 -B -X utf8 setup.py`。若从旧版升级，先处理好未提交的普通预览，安装完成后重新打开面板并审核两个钩子。安装不会自动下载 ChatGPT 记录。在桌面对话中输入“使用 $shangzi-sessions 同步 ChatGPT 会话标题和项目”后再检查会话数量。
+在最新版仓库根目录运行 `py -3 -B -X utf8 setup.py`，安装器会创建并校验当前用户的桌面快捷方式。若已安装同版插件，仅需补回图标，直接使用下方的 `--shortcut-only`。安装不会自动下载 ChatGPT 记录。在桌面对话中输入“使用 $shangzi-sessions 同步 ChatGPT 会话标题和项目”后再检查会话数量。
 
 ## 交给 Codex 自动安装
 
@@ -32,7 +32,17 @@ codex plugin list --marketplace shangzi-local --json
 
 确认输出包含 `shangzi-sessions@shangzi-local` 且 `enabled` 为 `true`。安装脚本调用官方 CLI，把插件文件复制到当前用户的本地市场，再校验安装缓存。若发现同名市场来自其他位置，会停止并提示。
 
-如已安装同一版且运行正常，直接检查状态即可。更新前先处理待确认的预览，重装可能让未提交的预览失效。
+安装输出中还应出现“桌面快捷方式已校验”和实际路径。安装器使用 Windows 返回的桌面路径，支持重定向的桌面。启动器和图标位于 `%LOCALAPPDATA%\ShangziSessions\DesktopLauncher`。不必将安装包留在桌面。
+
+如已安装同版，先用以下命令创建或修复桌面快捷方式。它只更新入口，保留运行中的服务和普通预览。未安装时请运行上面的完整安装命令。
+
+```powershell
+py -3 -B -X utf8 setup.py --shortcut-only
+```
+
+重复运行不会生成多个快捷方式。若“会话库”已被其他程序的快捷方式占用，会使用“会话库 (Codex)”。两者均被占用时保留已有文件并提示。桌面入口需要 Windows PowerShell、Windows Script Host 和 Python 的 `pyw.exe` 或 `pythonw.exe`。如果策略限制了快捷方式创建，保留已安装的插件，使用 **打开会话库.cmd** 启动。
+
+执行完整升级前，请先处理待确认的预览，重装可能让普通预览失效。
 
 从 1.0.0 或 1.1.0 更新到 1.2.1 时，在新版本目录重新运行安装脚本即可。无需先卸载。保留原有分类、自动命名开关、定时周期、锁定和索引。请从新版本重新打开面板，以加载新版界面。从 1.0.0 升级时会新增独立的整理模型设置，不要求重新整理旧会话。
 
@@ -40,7 +50,7 @@ codex plugin list --marketplace shangzi-local --json
 
 打开 **Codex → 设置 → Hooks**。由用户检查来自本插件的 `SessionStart` 和 `Stop` 命令，再决定是否信任。安装完成与钩子受信任是两种状态，不能仅凭插件列表就认定自动命名已运行。更新后可能需要重新审核。
 
-新建或恢复会话后，向 Codex 发送“使用 $shangzi-sessions 打开会话库”。也可双击 **打开会话库.cmd**。在设置中查看“启用自动命名与定时检查”开关。首次运行需要建立本地索引。不要在安装过程中提交历史会话改名。
+双击桌面的绿色 **会话库** 图标，核对独立窗口能否正常显示。若 Codex 没有运行，启动器会尝试打开 Windows 应用包中的桌面端。如果没有找到应用，请手动打开 Codex 后再试。也可以在 Codex 对话中发送“使用 $shangzi-sessions 打开会话库”。在设置中查看“启用自动命名与定时检查”开关。首次运行需要建立本地索引。不要在安装过程中提交历史会话改名。
 
 ### 4. 验证成功
 
@@ -72,6 +82,6 @@ codex plugin list --marketplace shangzi-local --json
 py -3 -B -X utf8 setup.py --remove
 ```
 
-卸载保留原始会话、本机索引和设置。要移除正文索引，请先在设置里清除并确认。已经确认的改名和分组不会随卸载自动撤销。
+卸载会清理指向本机会话库启动器的桌面快捷方式，保留其他同名快捷方式、原始会话、本机索引和设置。要移除正文索引，请先在设置里清除并确认。已经确认的改名和分组不会随卸载自动撤销。
 
 [Codex 钩子说明](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks) · [会话管理接口](https://learn.chatgpt.com/docs/app-server)

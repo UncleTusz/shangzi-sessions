@@ -13,6 +13,8 @@ sys.path.insert(0, str(source))
 from app import BASE, connect, request
 from bridge import HIDE, executable
 
+from desktop_shortcut import manage as manage_shortcut
+
 name = "shangzi-sessions@shangzi-local"
 dest = BASE / "marketplace"
 
@@ -62,7 +64,18 @@ def stop():
         raise RuntimeError("后台任务仍在退出，请稍后重试。")
 
 
-def main():
+def install_shortcut(desktop):
+    try:
+        path = manage_shortcut(BASE, desktop=desktop)
+    except Exception as exc:
+        raise RuntimeError(
+            f"插件已安装，快捷方式未完成。{exc}\n"
+            "可双击打开会话库.cmd，或运行 py -3 -B -X utf8 setup.py --shortcut-only 重试。"
+        ) from exc
+    print("桌面快捷方式已校验 · " + path)
+
+
+def main(*, desktop=None):
     if sys.version_info < (3, 11):
         raise RuntimeError("请使用 Python 3.11 或更高版本。")
     import sqlite3
@@ -71,12 +84,26 @@ def main():
         "create virtual table test using fts5(a,tokenize='trigram')"
     )
     ready = owned()
+    if "--shortcut-only" in sys.argv:
+        if "--remove" in sys.argv:
+            raise ValueError("请分别执行快捷方式修复与卸载。")
+        if (
+            not ready
+            or not installed()
+            or not (dest / "plugins/shangzi-sessions/app.py").is_file()
+        ):
+            raise RuntimeError("尚未安装会话库，请先运行安装.cmd。")
+        install_shortcut(desktop)
+        return
     if "--remove" in sys.argv:
         if ready:
             stop()
             if installed():
                 cli("remove", name)
             cli("marketplace", "remove", "shangzi-local")
+        removed = manage_shortcut(BASE, remove=True, desktop=desktop)
+        if removed:
+            print("已清理会话库桌面快捷方式 · " + removed)
         print("插件已移除。原生会话与本机索引、设置和源文件均保留。")
         return
     previous = stop() if ready else None
@@ -129,6 +156,7 @@ def main():
             if not connect(False, False):
                 print("请通过「打开会话库」重新连接。")
     print("会话库已安装并校验 · " + r["version"])
+    install_shortcut(desktop)
     print(
         "请在 Codex 设置的 Hooks 中审阅并信任本插件的 SessionStart 与 Stop，然后新建或恢复会话。"
     )
