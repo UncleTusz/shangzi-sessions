@@ -1,6 +1,6 @@
 {
   "name": "shangzi-sessions",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "统一搜索本地 Codex 与 ChatGPT 会话。支持元数据同步、分支标注和改名草稿。",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",

@@ -115,7 +115,7 @@ class RPC:
         threading.Thread(target=read, args=(self.p, self.q), daemon=True).start()
         self.call(
             "initialize",
-            clientInfo=dict(name="shangzi_sessions", title="会话管理", version="1.2.1"),
+            clientInfo=dict(name="shangzi_sessions", title="会话管理", version="1.2.2"),
             capabilities=dict(experimentalApi=True),
         )
         self.send(dict(method="initialized"))

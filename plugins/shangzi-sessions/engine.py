@@ -110,6 +110,19 @@ def safe_csv(x):
     return "'" + x if str(x).lstrip().startswith(("=", "+", "-", "@")) else x
 
 
+def structured_title(name):
+    # The desktop app can supply a rough title before our first naming pass.
+    return bool(re.match(r"^\S+\s+[^｜\n]+｜\S", cloud.BRANCH.sub("", name or "")))
+
+
+def needs_name(t):
+    return (
+        not cloud.is_cloud(t["id"])
+        and not t["archive"]
+        and (not t["managed"] or not structured_title(t["name"]))
+    )
+
+
 def title(g, cats, msg, row=None):
     icons = {c[1]: c[0] for c in cats}
     k = g["kind"]
@@ -297,7 +310,17 @@ class Engine:
                 self.db.execute("delete from body where id=?", (i,))
                 self.db.execute("delete from rows where id=?", (i,))
                 self.rows.pop(i, None)
+            added, updated = [], []
             for m in data:
+                previous = self.rows.get(m["id"])
+                if not m["archive"]:
+                    if not previous or previous["archive"]:
+                        added.append(m["id"])
+                    elif any(
+                        previous.get(key) != m.get(key)
+                        for key in ("name", "updated", "section", "folder")
+                    ):
+                        updated.append(m["id"])
                 self.merge(m)
         for j, m in enumerate(data, 1):
             i = m["id"]
@@ -336,7 +359,7 @@ class Engine:
         with self.lock:
             if not only:
                 self.setting("synced", now())
-        return dict(count=len(data), failures=bad)
+        return dict(count=len(data), failures=bad, added=added, updated=updated)
 
     def search(self, q="", scope="all", **f):
         with self.lock:
@@ -406,6 +429,7 @@ class Engine:
                 ):
                     continue
                 row = t.copy()
+                row["needsName"] = needs_name(t)
                 if t["id"] in hits:
                     match = self.db.execute(
                         "select substr(content,max(1,instr(lower(content),lower(?))-25),110) from body where id=?",
@@ -433,10 +457,7 @@ class Engine:
                 synced=self.load("synced", 0),
                 error=self.last_error,
                 pending=sum(
-                    not cloud.is_cloud(t["id"])
-                    and not t["managed"]
-                    and not t["archive"]
-                    and not t["locked"]
+                    needs_name(t) and not t["locked"] and not t["busy"]
                     for t in self.rows.values()
                 ),
                 indexed=self.db.execute("select count(*) from body").fetchone()[0],
@@ -770,7 +791,11 @@ class Engine:
                 a.update(managed=True, last=e["last"])
                 if edit != None and edit != v:
                     a.update(name=cloud.branch_name(t, clean(edit)), locked=True)
-                if op == "auto" and not e["changed"] and t["name"]:
+                if (
+                    op == "auto"
+                    and not e["changed"]
+                    and (structured_title(t["name"]) or e.get("duplicate"))
+                ):
                     a["name"] = cloud.branch_name(t, t["name"])
         elif op == "name":
             a.update(name=clean(v), locked=True, managed=True)
@@ -954,4 +979,5 @@ class Engine:
                 for x in self.rows.values()
             ):
                 e["changed"] = False
+                e["duplicate"] = bool(t["name"])
             self.apply(e, "auto")

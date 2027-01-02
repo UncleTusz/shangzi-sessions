@@ -1030,6 +1030,15 @@ mark {
 #costNote {font-size:13px;color:var(--g);margin:7px 0 3px}
 #costNote.expensive, #notice.paused {color:#89461e;background:#fff3e3;border-radius:6px;padding:8px}
 .held {display:grid;grid-template-columns:1fr 1fr;gap:15px;border-bottom:1px solid var(--rule);padding:12px 0}
+#refreshResult {display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:#48695d;background:#f2f8f5;padding:8px 12px;border-radius:8px;margin-top:10px}
+#refreshResult .link {padding:1px 3px;min-height:24px;font-size:12px}
+.lockHint,.fresh {font-style:normal;display:inline-block;border-radius:5px;font-weight:500;font-size:11px;padding:1px 5px;vertical-align:1px;margin:0 5px 1px 0}
+.lockHint {background:#fff0dc;color:#834b0b}
+.fresh {background:#daf3e7;color:#096747}
+.row .info>div.clip {white-space:normal;overflow-wrap:anywhere;line-height:1.55}
+.row .info>div.clip b {white-space:normal;overflow-wrap:anywhere}
+#sources [data-a=localRefresh]{background:#e6f5ee;font-weight:600}
+#sources [data-a=localRefresh]:hover{background:#caecdd}
 @media(max-width:620px){
  .models {grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px}
  .models label:first-child {grid-column:1/-1}

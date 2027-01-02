@@ -43,7 +43,7 @@ async function syncChatGPT(){
     const request={method:'chatgpt_upload',params:{batch,offset,items:rows,complete,...(complete?{total:items.length,groups}:{})}}
     const wire=JSON.stringify(request).replace(/[^\x20-\x7e]|['$`]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))
     if(wire.length>24000)throw Error('此页标题较长，请减小批量大小后重新同步')
-    const prefix='$OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$app="$HOME\\.codex\\plugins\\cache\\shangzi-local\\shangzi-sessions\\1.2.1\\app.py";'
+    const prefix='$OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$app="$HOME\\.codex\\plugins\\cache\\shangzi-local\\shangzi-sessions\\1.2.2\\app.py";'
     const r=await tools.exec_command({cmd:prefix+"'"+wire+"' | py -3 -B -X utf8 $app call",yield_time_ms:30000})
     if(r.exit_code!==0)throw Error('同步未完成，请检查插件和登录状态后重新读取')
     out=JSON.parse(r.output)

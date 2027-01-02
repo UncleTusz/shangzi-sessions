@@ -131,6 +131,32 @@ class Tests(unittest.TestCase):
         self.assertTrue(self.e.commit(p["ticket"])["failed"])
         self.assertFalse(self.n.get(self.i)["archive"])
 
+    def test_first_naming_does_not_keep_provisional_title(self):
+        i = "sample-09"
+        self.e.rows[i].update(managed=True, last="")
+        self.n.details[i]["changed"] = False
+        self.assertTrue(
+            next(t for t in self.e.snapshot({})["rows"] if t["id"] == i)["needsName"]
+        )
+        self.e.auto(i)
+        self.assertEqual(self.n.get(i)["name"], "📁 文件｜整理项目资料")
+        self.assertFalse(
+            next(t for t in self.e.snapshot({})["rows"] if t["id"] == i)["needsName"]
+        )
+
+    def test_refresh_finds_new_and_preserves_locks(self):
+        i = "new-one"
+        self.n.rows[i] = dict(self.n.rows[self.i], id=i, name="新增示例标题")
+        self.n.msg[i] = [["用户", "提取汇报图"]]
+        self.assertEqual(self.e.sync()["added"], [i])
+        self.assertEqual(self.e.sync()["added"], [])
+        self.n.rows[i]["name"] = "我自己修改的标题"
+        self.assertEqual(self.e.sync()["updated"], [i])
+        t = next(x for x in self.e.snapshot({})["rows"] if x["id"] == i)
+        self.assertTrue(t["needsName"] and t["locked"])
+        self.e.auto(i)
+        self.assertEqual(self.n.get(i)["name"], "我自己修改的标题")
+
     def test_automatic(self):
         self.e.configure(dict(cats=CATS, active=True, minutes=1))
         before = self.n.get(self.i)["name"]

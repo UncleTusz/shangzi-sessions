@@ -56,17 +56,22 @@ let state = {},
   editMap = {},
   keep = new Set(),
   reverse = false;
+let lastSync=null
 const sleep = t => new Promise(r => setTimeout(r, t));
 const byId = id => all.find(x => x.id === id);
 const cloud=x=>x?.source==='chatgpt'
 const isRemote=i=>String(i).startsWith('chatgpt:')
 const formatTitle=x=>name(x).replace(/^(?:(?:分支|Branch)\s*[·•]\s*)+/i,'')
-const badge=x=> (x.branch?'<em class="branch">分支</em>':'')+(x.draft?'<em class="draft">待提交</em>':'')
+const badge=x=> (x.branch?'<em class="branch">分支</em>':'')+(x.draft?'<em class="draft">待提交</em>':'')+
+  (x.needsName?(x.locked?'<em class="lockHint">已锁定</em>':x.busy?'<em class="draft">进行中</em>':'<em class="draft">待命名</em>'):'')+
+  (lastSync?.added.includes(x.id)?'<em class="fresh">新增</em>':'')
 const syncCmd='使用 $shangzi-sessions 同步所有未归档 ChatGPT 会话到会话库，只同步标题、项目和分区，不读取正文。'
 const commitCmd='使用 $shangzi-sessions 查看会话库中待提交的 ChatGPT 改名草稿，逐项核对原名和建议，等我确认后再提交。'
 const name = x => x.name || x.preview || '未命名会话';
 const label = {
   drafts:'待提交',
+  changes:'本次更新',
+  lockedNames:'待核对的锁定标题',
   branches:'分支会话',
   all: '全部会话',
   pin: '已置顶',
@@ -176,13 +181,30 @@ function sources(){
   const content=$('#sources')
   content.hidden=false
   content.innerHTML=[['','全部',local+state.cloudCount],['codex','本地 Codex',local],['chatgpt','ChatGPT',state.cloudCount]].map(([k,t,n])=>
-    `<button data-a="source" data-v="${k}" class="${cat===k?'on':''}" aria-pressed="${cat===k}">${t} <small>${n}</small></button>`).join('')+'<i></i>'+btn('cloudSync','同步说明','','link','sync')
+    `<button data-a="source" data-v="${k}" class="${cat===k?'on':''}" aria-pressed="${cat===k}">${t} <small>${n}</small></button>`).join('')+'<i></i>'+
+      (cat==='chatgpt'?btn('cloudSync','同步 ChatGPT 指令','','link','sync'):btn('localRefresh','刷新本地会话','','link','sync'))
   $('#q').placeholder=cat==='chatgpt'?'搜索 ChatGPT 标题或项目':cat==='codex'?'搜索标题和对话正文':'搜索标题、项目或本地正文'
   const hint=$('#cloudHint')
   hint.hidden=!(tab==='drafts'||cat==='chatgpt'||state.drafts)
   hint.innerHTML=state.drafts||tab==='drafts'?`<span>${state.drafts} 条 ChatGPT 改名草稿，尚未写回</span>${btn('cloudSubmit','查看提交指令','','link')}`:
     `<span>仅标题与项目 · ${state.cloudSynced?'上次同步 '+date(state.cloudSynced):'等待首次同步'} · 正文按需在对话中读取</span>`
-  $('header [data-a=sync]').title='增量同步本地 Codex 会话'
+  $('header [data-a=sync]').title=cat==='chatgpt'?'获取 ChatGPT 同步指令':'刷新本地 Codex 会话'
+  refreshFeedback(cat)
+}
+
+function refreshFeedback(cat){
+  const box=$('#refreshResult')
+  const locked=all.filter(x=>x.needsName&&x.locked&&!x.archive)
+  box.hidden=cat==='chatgpt'||(!lastSync&&!locked.length)
+  if(box.hidden)return
+  let line=''
+  if(lastSync){
+    const hidden=[...lastSync.added,...lastSync.updated].filter(id=>!rows.slice(page*45,page*45+45).some(t=>t.id===id))
+    line=`<span>本地新增 <b>${lastSync.added.length}</b> · 更新 <b>${lastSync.updated.length}</b>${lastSync.failures?' · 索引失败 '+lastSync.failures:''}</span>`
+    if(hidden.length)line+=btn('seeUpdates','查看变化','','link')
+  }
+  if(locked.length)line+=btn('seeLocked','跳过锁定标题 · '+locked.length+'　查看','','link')
+  box.innerHTML=line
 }
 
 function instruction(title,cmd){
@@ -199,7 +221,7 @@ function filters() {
     ['yes', '已锁定'],
     ['no', '未锁定']
   ]) + ['start', 'end'].map(k => `<input data-f="${k}" type="date" title="${k=='start'?'开始':'截至'}日期" value="${esc(flt[k])}">`).join('') + btn('reset', '重置', '', 'link')
-  $('#filterbtn').classList.toggle('active', Object.values(flt).some(Boolean))
+  $('#filterbtn').classList.toggle('active', Object.entries(flt).some(([key,value])=>key!=='source'&&value))
 }
 async function refresh() {
   const n = ++seq;
@@ -216,20 +238,22 @@ async function refresh() {
   else if (tab === 'pin') p.pinned = true;
   else if (tab === 'lock') p.locked = true;
   else if (tab.startsWith('tag:')) p.tag = tab.slice(4);
-  else if (!['all', 'archive'].includes(tab)) p.section = tab
+  else if (!['all', 'archive','changes','lockedNames'].includes(tab)) p.section = tab
   const [s, t] = await Promise.all([api('snapshot'), api('snapshot', p)]);
   if (n !== seq) return;
   state = s;
   all = s.rows;
   rows = t.rows;
+  if(tab==='changes')rows=rows.filter(x=>lastSync?.added.includes(x.id)||lastSync?.updated.includes(x.id))
+  if(tab==='lockedNames')rows=rows.filter(x=>x.needsName&&x.locked)
   if (reverse) rows.reverse();
   const valid = new Set(rows.map(x => x.id));
   sel = new Set([...sel].filter(i => valid.has(i)));
   $('#title').textContent = title();
   $('#count').textContent = rows.length;
-  $('#status').textContent = (s.demo ? '演示数据 · ' : '') + (s.synced ? '已同步 ' + date(s.synced) : '正在建立索引');
+  $('#status').textContent = (s.demo ? '演示数据 · ' : '') + (s.synced ? '本地同步 ' + date(s.synced) : '正在建立索引');
   let nt = $('#notice');
-  nt.innerHTML = s.error ? esc(s.error) + btn('sync', '重试', '', 'link') : !s.options.index ? '全文索引已清除。' + btn('rebuild', '重建索引', '', 'link') : s.pending ? `<span>${s.pending} 条未归档会话待整理。生成建议会使用 Codex 额度。</span><i></i>${btn('adopt','生成并预览 →','','link')}` : !s.options.active && !s.demo ? '自动命名暂未启用。' + btn('settings', '查看设置', '', 'link') : '';
+  nt.innerHTML = s.error ? esc(s.error) + btn('sync', '重试', '', 'link') : !s.options.index ? '全文索引已清除。' + btn('rebuild', '重建索引', '', 'link') : s.pending && flt.source!=='chatgpt' ? `<span>${s.pending} 条本地会话待命名。生成建议会使用 Codex 额度。</span><i></i>${btn('adopt','生成并预览 →','','link')}` : !s.options.active && !s.demo ? '自动命名暂未启用。' + btn('settings', '查看设置', '', 'link') : '';
   nt.classList.toggle('paused',!!s.paused);
   if(s.paused)nt.innerHTML=`<span><b>命名已暂停 · ${s.paused.done} / ${s.paused.total}</b>　${esc(s.paused.reason)}</span><i></i>${btn('paused','查看与继续','','link')}`;
   nt.hidden = !nt.innerHTML;
@@ -259,7 +283,7 @@ function render() {
       return `<div class="row ${sel.has(x.id)?'selected':''}" data-a="preview" data-v="${x.id}"><input aria-label="选择会话" type="checkbox" data-id="${x.id}" ${sel.has(x.id)?'checked':''}>
  <div class="item"><span class="emoji">${esc(parts?.[1]||'💬')}</span><div class="info"><div class="clip" title="${esc(name(x))}">${badge(x)}<b>${esc(parts?.[2]||formatTitle(x))}</b>${x.section===state.pin&&state.pin?icon('pin'):''}${x.locked?icon('lock'):''}${x.archive?'<small class="archived">已归档</small>':''}</div><small class="clip subline"><span class="origin ${cloud(x)?'cloud':''}">${cloud(x)?'ChatGPT':'Codex'}</span>${excerpt(x)}</small></div></div>
  <div class="colgroup clip">${esc(group(x))}</div><div class="coltag clip">${Object.entries(x.tags).slice(0,1).map(([k,v])=>`<span class="tag" style="--t:${esc(v)}">${esc(k)}</span>`).join('')||'<small>—</small>'}${Object.keys(x.tags).length>1?' +'+(Object.keys(x.tags).length-1):''}</div>
- <small class="coltime">${date(x.updated)}</small><div class="shortcuts">${x.archive?btn('quickRestore','恢复会话',x.id,'icon','log'):btn('quick',cloud(x)?'编辑改名草稿':'编辑名称 · F2',x.id,'icon','edit')+(!state.demo?btn('jump',cloud(x)?'打开 ChatGPT 原会话':'在 Codex 打开',x.id,'icon','window'):'')}${btn('actions','更多操作',x.id,'icon','more')}</div></div>`
+ <small class="coltime">${date(x.updated)}</small><div class="shortcuts">${x.archive?btn('quickRestore','恢复会话',x.id,'icon','log'):x.needsName&&!x.busy?btn('nameOne',x.locked?'解锁':'命名',x.id,'link'):btn('quick',cloud(x)?'编辑改名草稿':'编辑名称 · F2',x.id,'icon','edit')+(!state.demo?btn('jump',cloud(x)?'打开 ChatGPT 原会话':'在 Codex 打开',x.id,'icon','window'):'')}${btn('actions','更多操作',x.id,'icon','more')}</div></div>`
     }).join('') +
     (pages > 1 ? `<div class="page">${btn('prev','上一页')}${page+1} / ${pages}${btn('next','下一页')}</div>` : '') :
     `<div class="empty">${icon('search')}<h3>${state.synced?'没有匹配的会话':'正在同步本地会话'}</h3>${state.synced?'请尝试其他关键词或筛选条件。':'完成后将自动显示。'}</div>`;
@@ -500,6 +524,27 @@ async function act(a, v, el) {
       flt={source:v};tab='all';page=0;sel.clear();await refresh();break
     case 'cloudSync':
       instruction('同步 ChatGPT 会话',syncCmd);break
+    case 'seeUpdates':
+    case 'seeLocked':
+      flt={source:'codex'};tab=a==='seeLocked'?'lockedNames':'changes';sel.clear();page=0;reverse=false;$('#q').value='';await refresh();$('#content').scrollTop=0;break
+    case 'nameOne':{
+      const x=byId(v)
+      if(!x||cloud(x)||x.archive)break
+      if(state.paused){showPause(await api('pause'));break}
+      if(!x.locked){await prepare('ai',null,false,[v]);break}
+      modal('标题已锁定',`<p><b>${esc(name(x))}</b></p><p>刷新已收录这条会话。为保护手动标题，锁定期间不会自动改名。解锁后恢复自动命名，并用当前账号生成本次建议。</p>`,btn('close','保持锁定')+btn('unlockOne','解锁并预览',v,'primary'))
+      break
+    }
+    case 'unlockOne':{
+      const pre=await job('propose',{op:'unlock',ids:[v]})
+      const item=pre.entries[0]
+      if(item.error||item.name!==name(byId(v)))throw Error(item.error||'会话已变化，请刷新')
+      const result=await job('commit',{ticket:pre.ticket,selected:[v]})
+      if(result.failed.length)throw Error(result.failed[0].reason)
+      await refresh()
+      await prepare('ai',null,false,[v])
+      break
+    }
     case 'cloudSubmit':
       instruction('核对并提交改名',commitCmd);break
     case 'readCloud':
@@ -549,14 +594,20 @@ async function act(a, v, el) {
       page = 0;
       await refresh();
       break
+    case 'localRefresh':
     case 'sync':
     case 'rebuild': {
+      if(a==='sync'&&flt.source==='chatgpt'){instruction('同步 ChatGPT 会话',syncCmd);break}
       let r = await job('sync', {
         rebuild: a === 'rebuild'
       });
+      lastSync={added:r.added||[],updated:r.updated||[],failures:r.failures}
+      if(tab==='changes'||tab==='lockedNames')tab='all'
+      page=0;reverse=false
       D.close();
       await refresh();
-      notify('已同步 ' + r.count + ' 条' + (r.failures ? '，索引失败 ' + r.failures + ' 条' : ''));
+      $('#content').scrollTop=0
+      notify('本地会话已刷新 · 新增 '+lastSync.added.length+' 条，更新 '+lastSync.updated.length+' 条'+(r.failures?'，索引失败 '+r.failures+' 条':''));
       break
     }
     case 'preview':
@@ -684,7 +735,7 @@ async function act(a, v, el) {
       modal('智能整理', `<p>使用当前 Codex 账号生成建议。ChatGPT 仅依据标题与项目，建议暂存在本机。已锁定、已归档和已有草稿的会话会跳过。</p><div class="wrap">${state.pending?btn('adopt','首次整理本地 · '+state.pending):''}${btn('filtered','当前结果 · 本地 '+rows.filter(x=>!cloud(x)).length)}${btn('refreshAll','全部本地会话')}${state.cloudCount?btn('cloudFiltered','当前结果 · ChatGPT '+rows.filter(cloud).length):''}</div>`, btn('settings', '命名设置', '', 'link'));
       break
     case 'adopt':
-      active = all.filter(x => !cloud(x)&&!x.managed && !x.archive && !x.locked).map(x => x.id);
+      active = all.filter(x => x.needsName && !x.busy && !x.locked).map(x => x.id);
       await prepare('adopt');
       break
     case 'cloudFiltered':
@@ -830,7 +881,7 @@ document.addEventListener('keydown', e => {
     if (e.key === 'F2') {
       e.preventDefault();
       clearTimeout(debounce);
-      refresh().then(() => $('.row:not(.head) [data-a=quick]')?.click()).catch(error)
+      refresh().then(() => {const first=rows[page*45];if(first&&!first.archive)return act('quick',first.id)}).catch(error)
     }
     if (e.key === 'Enter' && e.target.id === 'q') {
       e.preventDefault();

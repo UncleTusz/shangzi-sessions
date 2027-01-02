@@ -188,6 +188,45 @@ def test():
             p.locator('[data-a="tab"][data-v="branches"]').click()
             expect(p.locator("#count")).to_have_text("2")
             snap("cloud-branches")
+            p.set_viewport_size({"width": 824, "height": 850})
+            p.locator('[data-a=source][data-v=""]').click()
+            expect(p.locator("#count")).to_have_text("14")
+            i = "sample-new"
+            c.e.n.rows[i] = dict(
+                c.e.n.rows["sample-01"],
+                id=i,
+                updated=int(__import__("time").time()) + 1,
+                name="青岚湖展览中心 PPT 方案效果图提取",
+            )
+            c.e.n.msg[i] = [["用户", "提取演示文稿中的效果图"]]
+            c.e.n.details[i] = dict(
+                kind="PPT",
+                project="",
+                task="方案效果图提取",
+                summary="提取图纸",
+                changed=False,
+            )
+            click("localRefresh")
+            wait()
+            expect(p.locator("#count")).to_have_text("15")
+            expect(p.locator("#refreshResult")).to_contain_text("本地新增 1")
+            expect(p.locator(".fresh")).to_have_count(1)
+            snap("local-refresh")
+            c.e.n.rows[i]["name"] = "青岚湖展览中心 PPT 方案效果图提取（确认版）"
+            click("sync")
+            wait()
+            expect(p.locator("#refreshResult")).to_contain_text("更新 1")
+            expect(p.locator("[data-v=sample-new] .lockHint")).to_be_visible()
+            snap("local-lock")
+            p.locator("[data-v=sample-new][data-a=nameOne]").click()
+            click("close")
+            assert c.e.rows[i]["locked"]
+            p.locator("[data-v=sample-new][data-a=nameOne]").click()
+            click("unlockOne")
+            expect(p.locator("[data-edit]")).to_have_value("📊 PPT｜方案效果图提取")
+            click("commit")
+            wait()
+            assert c.e.n.rows[i]["name"] == "📊 PPT｜方案效果图提取"
             assert not errors, errors
             print(
                 "PASS UI: desktop, compact, mixed review, search, preview, rename/undo, move, stats, settings, archive cancel/confirm."
